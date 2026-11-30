@@ -20,6 +20,7 @@ import {
   searchCRM, updateCalendarActivity, updateCustomer, updateDocument, updateEmployee, updateEntity, updateInteraction, updateTask,
   validateDocument, validateEmployee, validateEntity, validateInteraction
 } from './storage.js';
+import { ensureSeedData } from './seed-data.js';
 
 export { AUTH_STORAGE_KEY } from './authorization.js';
 export const SIDEBAR_STORAGE_KEY = 'erp.sidebarCollapsed';
@@ -130,6 +131,39 @@ function escapeHTML(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+const STAGE_BADGE_CLASSES = Object.freeze({
+  'Prospección': 'prospeccion',
+  'Calificación': 'calificacion',
+  'Evaluación': 'evaluacion',
+  'Propuesta': 'propuesta',
+  'Negociación': 'negociacion',
+  'Cierre': 'cierre',
+  'Ganado': 'ganado',
+  'Perdido': 'perdido'
+});
+
+const CUSTOMER_BADGE_CLASSES = Object.freeze({
+  'Activo': 'active',
+  'Posible': 'possible',
+  'Inactivo': 'inactive'
+});
+
+function stageBadge(stage) {
+  const label = String(stage || '').trim();
+  const className = STAGE_BADGE_CLASSES[label];
+  return className
+    ? `<span class="status-badge status-badge--${className}">${escapeHTML(label)}</span>`
+    : escapeHTML(label || '-');
+}
+
+function customerStatusBadge(status) {
+  const label = String(status || '').trim();
+  const className = CUSTOMER_BADGE_CLASSES[label];
+  return className
+    ? `<span class="status-badge badge--client-${className}">${escapeHTML(label)}</span>`
+    : escapeHTML(label || '-');
 }
 
 // FR-070: cualquier formulario CRM del DOM real se considera con cambios
@@ -726,7 +760,7 @@ function renderUpcomingClosures() {
     const entity = entitiesById.get(String(item.customerId || item.clientId || ''));
     const clientName = customer?.companyName || customer?.name || entity?.name || item.customerId || '-';
     const folio = [item.series, item.folio].filter(Boolean).join('-') || item.id || '-';
-    tr.innerHTML = `<td>${escapeHTML(clientName)}</td><td>${escapeHTML(folio)}</td><td>${escapeHTML(item.closeDate || '-')}</td><td>${escapeHTML(item.stage || '-')}</td><td>${escapeHTML(formatMoney(item.amount, item.currency || MVP_BASE_CURRENCY))}</td><td><button type="button" class="row-action" data-action="open-upcoming-opportunity" data-document-id="${escapeHTML(item.id)}">Abrir</button></td>`;
+    tr.innerHTML = `<td>${escapeHTML(clientName)}</td><td>${escapeHTML(folio)}</td><td>${escapeHTML(item.closeDate || '-')}</td><td>${stageBadge(item.stage)}</td><td>${escapeHTML(formatMoney(item.amount, item.currency || MVP_BASE_CURRENCY))}</td><td><button type="button" class="row-action" data-action="open-upcoming-opportunity" data-document-id="${escapeHTML(item.id)}">Abrir</button></td>`;
     tr.querySelector('[data-action="open-upcoming-opportunity"]').addEventListener('click', () => {
       showView('documents');
       updateDocumentSelect();
@@ -867,6 +901,11 @@ function applyRolePermissions() {
     button.hidden = !canAccessCurrentModule(button.dataset.module);
   }
 
+  const restoreDemoButton = qs('restore-demo-data');
+  if (restoreDemoButton) {
+    restoreDemoButton.hidden = !canPerformCurrentAction('entities', 'delete');
+  }
+
   const guardedControls = [
     ['action-new-entity', 'entities', 'create'],
     ['action-new-document', 'documents', 'create']
@@ -947,7 +986,9 @@ function renderEntityList() {
       : archived
         ? `<button type="button" class="row-action" data-action="restore-entity" data-entity-id="${escapeHTML(entity.id)}">Restaurar</button>`
         : `<button type="button" class="row-action danger" data-action="archive-entity" data-entity-id="${escapeHTML(entity.id)}">Archivar</button>`;
-    tr.innerHTML = `<td>${escapeHTML(entity.name || '')}${archived ? ' <span class="badge-archived">Archivado</span>' : ''}</td><td>${escapeHTML(entity.code || '')}</td><td>${escapeHTML(entity.email || '')}</td><td>${escapeHTML(entity.phone || '')}</td>`
+    const customer = custById.get(String(entity.id)) || custByEntityId.get(String(entity.id));
+    const stateBadge = customerStatusBadge(customer?.status);
+    tr.innerHTML = `<td>${escapeHTML(entity.name || '')} ${stateBadge}${archived ? ' <span class="badge-archived">Archivado</span>' : ''}</td><td>${escapeHTML(entity.code || '')}</td><td>${escapeHTML(entity.email || '')}</td><td>${escapeHTML(entity.phone || '')}</td>`
       + `<td class="row-actions"><button type="button" class="row-action" data-action="view-client-360" data-entity-id="${escapeHTML(entity.id)}">Ver ficha</button>`
       + (canManage ? `<button type="button" class="row-action" data-action="edit" data-entity-id="${escapeHTML(entity.id)}">Editar</button>` : '')
       + archiveAction
@@ -1039,7 +1080,7 @@ function renderDocumentList() {
           + `<span role="status" data-status-feedback></span>`;
       }
     }
-    tr.innerHTML = `<td>${escapeHTML(doc.entityName || '')}</td><td>${escapeHTML(folio)}</td><td>${escapeHTML(doc.status || '')}</td><td>${escapeHTML(amountLabel)}</td>`
+    tr.innerHTML = `<td>${escapeHTML(doc.entityName || '')}</td><td>${escapeHTML(folio)}</td><td>${stageBadge(doc.status)}</td><td>${escapeHTML(amountLabel)}</td>`
       + `<td class="row-actions">${actions}</td>`;
     tr.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
       if (!canPerformCurrentAction('documents', 'edit')) return;
@@ -2592,8 +2633,8 @@ function renderClient360(customerId) {
   const contact = escapeHTML(customer.contactName || customer.contact || '-');
   const email = escapeHTML(customer.email || '-');
   const phone = escapeHTML(customer.phone || '-');
-  const status = escapeHTML(customer.status || '-');
-  const archivedBadge = isArchived ? '<span class="badge-archived" data-archived="true">Archivado</span>' : '<span class="status-active">Activo</span>';
+  const status = customerStatusBadge(customer.status);
+  const archivedBadge = isArchived ? '<span class="badge-archived" data-archived="true">Archivado</span>' : '';
   summary.innerHTML = `
     <div class="client-360-summary-grid">
       <div><strong>Cliente</strong><div>${name}</div></div>
@@ -2610,7 +2651,7 @@ function renderClient360(customerId) {
   for (const opp of opps) {
     const tr = document.createElement('tr');
     const folio = [opp.series, opp.folio].filter(Boolean).join('-') || opp.id || '-';
-    tr.innerHTML = `<td>${escapeHTML(folio)}</td><td>${escapeHTML(opp.stage || opp.status || '-')}</td><td>${escapeHTML(formatMoney(opp.amount ?? opp.totalAmount, opp.currency || MVP_BASE_CURRENCY))}</td><td>${escapeHTML(opp.closeDate || opp.endDate || '-')}</td>`;
+    tr.innerHTML = `<td>${escapeHTML(folio)}</td><td>${stageBadge(opp.stage || opp.status)}</td><td>${escapeHTML(formatMoney(opp.amount ?? opp.totalAmount, opp.currency || MVP_BASE_CURRENCY))}</td><td>${escapeHTML(opp.closeDate || opp.endDate || '-')}</td>`;
     oppBody.appendChild(tr);
   }
 
@@ -2824,10 +2865,31 @@ async function boot() {
     return;
   }
 
+  ensureSeedData();
   renderConfigBanner();
   renderStorageErrors();
   initializeOperationalState();
   showView(readPersistedView());
+
+  const restoreDemoButton = qs('restore-demo-data');
+  if (restoreDemoButton && !restoreDemoButton.dataset.bound) {
+    restoreDemoButton.addEventListener('click', (event) => {
+      if (!canPerformCurrentAction('entities', 'delete')) return;
+      openDeleteConfirmDialog({
+        title: 'Restaurar datos demo',
+        message: 'Se reemplazarán los datos de clientes, oportunidades, empleados, interacciones y calendario por el conjunto de demostración. ¿Deseas continuar?',
+        confirmLabel: 'Restaurar datos demo',
+        opener: event.currentTarget,
+        onConfirm: () => {
+          if (!canPerformCurrentAction('entities', 'delete')) return;
+          ensureSeedData({ force: true });
+          initializeOperationalState();
+          showView(readPersistedView());
+        }
+      });
+    });
+    restoreDemoButton.dataset.bound = 'true';
+  }
 
   const entityDelete = qs('delete-entity');
   if (entityDelete && !entityDelete.dataset.bound) {
